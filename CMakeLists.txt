@@ -1,232 +1,393 @@
-cmake_minimum_required(VERSION 3.15)
+# MIT License
 #
-#  Setup build environment
+# Copyright (c) 2023 Advanced Micro Devices, Inc. All rights reserved.
 #
-#  1) Setup cmake variable CMAKE_PREFIX_PATH to point to a root
-#     directory that has ROCr header and ROCr libraries
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
 #
-#     export CMAKE_PREFIX_PATH="Path to ROCr Header and ROCr libraries"
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
 #
-#       e.g. export CMAKE_PREFIX_PATH=/opt/rocm/
-#       e.g. export CMAKE_PREFIX_PATH=${HOME}/git/compute/out/ubuntu-16.04/16.04/
-#
-#  2) Make an new folder called build under root folder
-#
-#     mkdir build
-#
-#  3) Enter into folder of build, and run CMAKE to generate makefile
-#     and make it
-#
-#     cd build
-#     cmake  ..
-#     make
-#
-#     @note: Add -DCMAKE_BUILD_TYPE=Debug       # if you want to build Debug
-#     @note: Add -DCMAKE_PREFIX_PATH="Rocm Dir" # if you don't define Env var
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
 #
 #
 
-# Specify name of project to build, install and package
-set(PROJECT_NAME "rocm-bandwidth-test")
-set(TEST_NAME "${PROJECT_NAME}")
-project(${PROJECT_NAME})
+#
+cmake_minimum_required(VERSION 3.20)
 
-include(GNUInstallDirs)
+# Find git and set the GIT_EXECUTABLE variable (good practice, used by submodules)
+find_package(Git QUIET)
+if(NOT GIT_FOUND)
+    message(FATAL_ERROR ">> Git is required to build this project. 'git' not found! ")
+endif()
+set(CMAKE_GIT_EXECUTABLE ${GIT_EXECUTABLE} CACHE FILEPATH "Path to the Git executable.")
+
+
 # Build is not supported on Windows plaform
 if(WIN32)
-  message("Windows platfom is not supported")
-  return()
+    message(FATAL_ERROR "Windows platform is not supported!")
+    return()
 endif()
 
 # Flag to enable / disable verbose output.
-option(CMAKE_VERBOSE_MAKEFILE "Enable verbose output" ON)
-option(CMAKE_EXPORT_COMPILE_COMMANDS "Export compile commands for linters and autocompleters" ON)
+set(CMAKE_VERBOSE_MAKEFILE ON)
 
-# Compiler Preprocessor definitions.
-add_definitions(-DUNIX_OS)
-add_definitions(-DLINUX)
-add_definitions(-D__AMD64__)
-add_definitions(-DAMD_INTERNAL_BUILD)
-add_definitions(-DLITTLEENDIAN_CPU=1)
-add_definitions(-DHSA_LARGE_MODEL=)
-add_definitions(-DHSA_DEPRECATED=)
+# Export compile commands for linters and auto-completers
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Enable debug trace
-if(DEFINED ENV{CMAKE_DEBUG_TRACE})
-  add_definitions(-DDEBUG_TRACE=1)
-endif()
-
-# Linux Compiler options
-# Allow compiler flags to inherit any set by env
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror=return-type")
-
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-math-errno")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fms-extensions")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fmerge-all-constants")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-threadsafe-statics")
-
-# CLANG options
-if("$ENV{CXX}" STREQUAL "/usr/bin/clang++")
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -ferror-limit=1000000")
-endif()
-
-# Use the EXE linker flags from build scripts as well
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-Bdynamic -Wl,-z,noexecstack")
-set(CMAKE_SKIP_BUILD_RPATH TRUE)
-
-## Address Sanitize Flag
-if ( ${ADDRESS_SANITIZER} )
-    set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=address")
-    set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=address")
-else ()
-    if (CMAKE_COMPILER_IS_GNUCC)
-        set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-no-undefined")
-    else ()
-        set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-undefined,error")
-    endif ()
-endif ()
-
-# Check Env vars
-if(NOT DEFINED CMAKE_BUILD_TYPE OR "${CMAKE_BUILD_TYPE}" STREQUAL "")
-  if(DEFINED ENV{CMAKE_BUILD_TYPE})
-    set(CMAKE_BUILD_TYPE $ENV{CMAKE_BUILD_TYPE})
-  endif()
-endif()
-
-# Extend Compiler flags based on build type
-string(TOLOWER "${CMAKE_BUILD_TYPE}" CMAKE_BUILD_TYPE)
-if("${CMAKE_BUILD_TYPE}" STREQUAL debug)
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -ggdb")
-  set(CMAKE_BUILD_TYPE "debug")
-else()
-  set(CMAKE_BUILD_TYPE "release")
-endif()
-
-# Extend Compiler flags based on Processor architecture
-if("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "x86_64")
-  set(NBIT 64)
-  set(NBITSTR "64")
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -m64  -msse -msse2")
-elseif("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "x86")
-  set(NBIT 32)
-  set(NBITSTR "")
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -m32")
-endif()
-
-# Set project requirements
-set(CORE_RUNTIME_NAME "hsa-runtime")
-set(CORE_RUNTIME_TARGET "${CORE_RUNTIME_NAME}64")
-
-# Add cmake_modules to default module path if it is not
-# already set and include utils from cmake modules
-if(NOT DEFINED CMAKE_MODULE_PATH)
-  set(CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake_modules/")
-endif()
-include(utils)
-
-# Using find_package(has-runtime64 to find required header and library files
-# This scheme could fail when using older builds of ROCm. In such a case the
-# build system relies on user defined locations to find header and library files
-find_package(hsa-runtime64 PATHS /opt/rocm REQUIRED)
-# hsa-runtime config files will provide the include path via INSTALL_INTERFACE
-message("hsa-runtime64 found @  ${hsa-runtime64_DIR} ")
+# C++ standard settings
+set(CMAKE_CXX_STANDARD 20 CACHE STRING "C++ Standard in use")
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_INCLUDE_DIRECTORIES_BEFORE ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 #
-# Set the package version for the test. It is critical that this
-# value track what is used in the test source. The code from utils
-# module will parse the string into major, minor and patch sub-fields
+# CMake specific directories
+set(AMD_APP_BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} CACHE STRING "Base directory for this project" FORCE)
+set(AMD_APP_CMAKE_DIRECTORY ${AMD_APP_BASE_DIRECTORY}/cmake)
+set(AMD_APP_CMAKE_MODULES_DIRECTORY ${AMD_APP_BASE_DIRECTORY}/cmake/modules)
+list(APPEND CMAKE_MODULE_PATH "${AMD_APP_CMAKE_MODULES_DIRECTORY}")
+set(AMD_EXTERNAL_DEPS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/deps/external)
+set(AMD_3RD_PARTY_DEPS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/deps/3rd_party)
+set(AMD_WORKBENCH_DEPS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/deps/work_bench)
+
+
 #
-get_version()
+# CMake specific directories
 
-# Bind the Major, Minor and Patch values
-set(BUILD_VERSION_MAJOR ${VERSION_MAJOR})
-set(BUILD_VERSION_MINOR ${VERSION_MINOR})
+#
+# CMake options:
+#  - "amd_work_bench"
+#  - "libwork_bench"
+set(AMD_TARGET_NAME "rocm_bandwidth_test")
+set(AMD_TARGET_LIBNAME "libamd_work_bench")
+set(${AMD_TARGET_NAME}_3RD_PARTY_TARGET_LIST "")
+set(${AMD_TARGET_NAME}_3RD_PARTY_UNIT_TEST_TARGET_LIST "")
 
-# Basic Tool Chain Information
-message(" ")
-message("----------------NBIT: ${NBIT}")
-message("-----------BuildType: ${CMAKE_BUILD_TYPE}")
-message("------------Compiler: ${CMAKE_CXX_COMPILER}")
-message("----Compiler-Version: ${CMAKE_CXX_COMPILER_VERSION}")
-message("-----CMAKE_CXX_FLAGS: ${CMAKE_CXX_FLAGS}")
-message("---CMAKE_PREFIX_PATH: ${CMAKE_PREFIX_PATH}")
-message(" ")
+option(AMD_APP_DEBUG_INFO_COMPRESS          "Compressed debug information"                                                      ON)
+option(AMD_APP_BUILD_PLUGINS                "Build plugins"                                                                     ON)
+option(AMD_APP_STORE_PLUGINS_IN_SHARE       "Store the plugins in the share/${AMD_TARGET_NAME}/plugins"                         OFF)
+option(AMD_APP_STATIC_LINK_PLUGINS          "Statically link plugins into the '${AMD_TARGET_NAME}' executable"                  OFF)
+option(AMD_APP_LTO_ENABLED                  "Link Time Optimization if/when possible"                                           OFF)
+option(AMD_APP_TREAT_WARNINGS_AS_ERRORS     "Treat default warnings as errors"                                                  ON)
+option(AMD_APP_ENABLE_UNITY_BUILD           "Build the project using unity build"                                               OFF)
+option(AMD_APP_DISABLE_STACKTRACE           "Disable stack trace support (if not 'C++23', 'Boost::stacktrace' is used)"         OFF)
+option(AMD_APP_SETUP_SDK                    "Setup SDK structure"                                                               OFF)
+option(AMD_APP_BUILD_DOCS                   "Build documentation"                                                               ON)
+option(AMD_APP_BUILD_EXAMPLES               "Build examples"                                                                    ON)
+option(AMD_APP_BUILD_TESTS                  "Build unit tests"                                                                  OFF)
+option(AMD_APP_COMPILER_TRY_CLANG           "Give preference to 'Clang++' compiler if installed and requirements met"           ON)
+option(AMD_APP_LINKER_TRY_MOLD              "Give preference to 'Mold' linker (faster) if available"                            ON)
+option(AMD_APP_BUILD_HARDENING_ENABLED      "Build the project with hardening flags"                                            ON)
+option(AMD_APP_SUBMODULES_TRY_CHECKOUT      "Try to 'git checkout' submodules with 'required commits' (if needed)"              ON)
+option(AMD_APP_ROCM_BUILD_AUTO_DETECT       "Auto detect ROCm build environment"                                                ON)
+option(AMD_APP_ROCM_BUILD_PACKAGE           "Force build/package under ROCm environment (if available: BUILD_AUTO_DETECT)"      OFF)
+option(AMD_APP_ROCM_BUILD_TRY_RPATH         "Try to apply 'RPATH' rules for ROCm build binaries (if needed/applicable)"         ON)
+option(AMD_APP_STANDALONE_BUILD_PACKAGE     "Build standalone package (not ROCm based)"                                         OFF)
+option(AMD_APP_ENGINEERING_BUILD_PACKAGE    "Build and create a BZ2 Engineering package (ROCm & Standalone are ignored)"        OFF)
+option(AMD_APP_DEBUG_BUILD_INFO             "Build messages/info (extra info for Developers)"                                   OFF)
+option(AMD_APP_ENABLE_CPPCHECK_WARNINGS     "CppCheck static analysis warnings (for Developers)"                                OFF)
 
-# Add sources that belong to the project
-aux_source_directory(${CMAKE_CURRENT_SOURCE_DIR} Src)
 
-# Build and link the test program
-add_executable(${TEST_NAME} ${Src})
-target_link_libraries(${TEST_NAME} PRIVATE hsa-runtime64::hsa-runtime64)
-target_link_libraries(${TEST_NAME} PRIVATE c stdc++ dl pthread rt)
+include(CMakeDependentOption)
+cmake_dependent_option(AMD_APP_ENABLE_TESTS_COVERAGE    "Enable test coverage generation"   ON     "AMD_APP_BUILD_TESTS"   OFF)
+cmake_dependent_option(AMD_APP_BUILD_PLUGIN_TESTS       "Build plugin(s) unit tests"        ON     "AMD_APP_BUILD_TESTS"   OFF)
 
-# Update linker flags to include RPATH
-# Add --enable-new-dtags to generate DT_RUNPATH
-if(DEFINED ENV{ROCM_RPATH})
-   set(CMAKE_EXE_LINKER_FLAGS "-Wl,--enable-new-dtags -Wl,--rpath,$ENV{ROCM_RPATH}")
-endif()
 
-# Add install directives for rocm_bandwidth_test
-install(TARGETS ${TEST_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+# Setup build utils
+include(${AMD_APP_CMAKE_DIRECTORY}/build_utils.cmake)
 
-# Add packaging directives for rocm_bandwidth_test
-set(CPACK_PACKAGE_NAME ${PROJECT_NAME})
-set(CPACK_PACKAGE_VENDOR "Advanced Micro Devices, Inc.")
-set(CPACK_PACKAGE_VERSION_MAJOR ${BUILD_VERSION_MAJOR})
-set(CPACK_PACKAGE_VERSION_MINOR ${BUILD_VERSION_MINOR})
-set(CPACK_PACKAGE_VERSION_PATCH ${BUILD_VERSION_PATCH})
-set(CPACK_PACKAGE_CONTACT "TODO <Add a valid email id>")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Diagnostic utility tool to measure PCIe bandwidth on ROCm platforms")
+#
+# Specify name of project to build, and validate requirements
+setup_build_version(AMD_TARGET_VERSION AMD_TARGET_VERSION_TEXT)
+set_variable_in_parent(AMD_WORK_BENCH_VERSION ${AMD_TARGET_VERSION})
+## Compiler is set dynamically (check_compiler_requirements()), so it must be prior to 'project()' or 'enable_language(CXX)'
+setup_cmake(AMD_TARGET_NAME AMD_WORK_BENCH_VERSION)
 
-# Make proper version for appending
-# Default Value is 99999, setting it first
-set(ROCM_VERSION_FOR_PACKAGE "99999")
-if(DEFINED ENV{ROCM_LIBPATCH_VERSION})
-  set(ROCM_VERSION_FOR_PACKAGE $ENV{ROCM_LIBPATCH_VERSION})
-endif()
-
-#Set the License information
-set( CPACK_RPM_PACKAGE_LICENSE "NCSA" )
-set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.txt")
-install(FILES ${CPACK_RESOURCE_FILE_LICENSE} DESTINATION ${CMAKE_INSTALL_DOCDIR})
-
-# Debian package specific variables
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libstdc++6, hsa-rocr")
-set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/RadeonOpenCompute/rocm_bandwidth_test")
-if (DEFINED ENV{CPACK_DEBIAN_PACKAGE_RELEASE})
-   set(CPACK_DEBIAN_PACKAGE_RELEASE $ENV{CPACK_DEBIAN_PACKAGE_RELEASE})
+##
+set(AMD_PROJECT_NAME        ${AMD_TARGET_NAME})
+set(AMD_PROJECT_DESCRIPTION "rocm_bandwidth_test utility")
+set(AMD_PROJECT_AUTHOR_ORGANIZATION "AMD, Inc.")
+set(AMD_PROJECT_GITHUB_REPO         "https://github.com/ROCm/rocm_bandwidth_test")
+set(AMD_PROJECT_AUTHOR_DOMAIN       "https://www.amd.com")
+set(AMD_PROJECT_AUTHOR_MAINTAINER   "MLSE Team <daniel.oliveira@amd.com>")
+set(AMD_PROJECT_VERSION_MAJOR       "")
+set(AMD_PROJECT_VERSION_MINOR       "")
+set(AMD_PROJECT_VERSION_PATCH       "")
+if(AMD_TARGET_VERSION AND ((AMD_PROJECT_VERSION_MAJOR STREQUAL "") OR (AMD_PROJECT_VERSION_MINOR STREQUAL "") OR (AMD_PROJECT_VERSION_PATCH STREQUAL "")))
+    string(REGEX REPLACE "([0-9]+)\\.([0-9]+)\\.([0-9]+)" "\\1" AMD_PROJECT_VERSION_MAJOR ${AMD_TARGET_VERSION})
+    string(REGEX REPLACE "([0-9]+)\\.([0-9]+)\\.([0-9]+)" "\\2" AMD_PROJECT_VERSION_MINOR ${AMD_TARGET_VERSION})
+    string(REGEX REPLACE "([0-9]+)\\.([0-9]+)\\.([0-9]+)" "\\3" AMD_PROJECT_VERSION_PATCH ${AMD_TARGET_VERSION})
 else()
-   set(CPACK_DEBIAN_PACKAGE_RELEASE "local")
+    message(FATAL_ERROR ">> 'AMD_TARGET_VERSION' was not properly set!")
+endif()
+set(AMD_PROJECT_VERSION_FULL "${AMD_PROJECT_VERSION_MAJOR}.${AMD_PROJECT_VERSION_MINOR}.${AMD_PROJECT_VERSION_PATCH}")
+
+#
+project(${AMD_TARGET_NAME}
+    VERSION ${AMD_TARGET_VERSION_TEXT}
+    LANGUAGES CXX
+    DESCRIPTION ${AMD_PROJECT_DESCRIPTION}
+    HOMEPAGE_URL ${AMD_PROJECT_GITHUB_REPO}
+)
+setup_project()
+
+#
+##  Note:
+##  # Clang++ Compiler
+##      When 'AMD_APP_COMPILER_TRY_CLANG' is set to 'ON', the project will try to use 'Clang++' compiler
+##      if it is available and the requirements are met (Clang++ 19+). If 'Clang++' is not available, the
+##      project will fallback to the default compiler (g++).
+##      That is to simplify the CI/CD process and to ensure that the project can be built in any environment.
+##
+##  # Mold Linker
+##      When 'AMD_APP_LINKER_TRY_MOLD' is set to 'ON', the project will try to use 'Mold' linker if it is
+##      available. 'Mold' linker is a faster linker than the default one, and it can be used to speed up the
+##      build process. If 'Mold' is not available, the project will fallback to the default linker.
+##
+##  # ROCm Build Environment
+##      When AMD_APP_ROCM_BUILD_AUTO_DETECT=ON, and 'setup_rocm_auto_build_environment()' is called it will
+##      check if the system used to build the project has all the required ROCm dependencies and in case it
+##      does, the flag 'AMD_APP_ROCM_BUILD_PACKAGE' will be set to 'ON' and the project will be built as a
+##      ROCm package.
+##      - ROCm Package: It is a package built under ROCm environment and tied up to a particular ROCm release.
+##                      This package in question is usually delivered as part of ROCm install or available via
+##                      ROCm repositories.
+##
+##      When AMD_APP_ROCM_BUILD_AUTO_DETECT=OFF, the flag 'AMD_APP_ROCM_BUILD_PACKAGE' will be set to 'OFF'
+##      (default) so the project will be built as a standalone package.
+##
+setup_rocm_auto_build_environment(AMD_APP_ROCM_BUILD_AUTO_DETECT AMD_APP_ROCM_BUILD_PACKAGE)
+
+#
+# Build Version/Type
+set(AMD_PROJECT_BUILD_TYPE ${CMAKE_BUILD_TYPE} CACHE STRING "Build Type" FORCE)
+set(AMD_APP_ROCM_BUILD_PACKAGE_INTERNAL ${AMD_APP_ROCM_BUILD_PACKAGE} CACHE BOOL "Is this a ROCm build (ON) or a Standalone (OFF)" FORCE)
+set(AMD_APP_ROCM_BUILD_BINARY_VERSION_INTERNAL ${AMD_TARGET_VERSION} CACHE STRING "Builtin Target version for libraries" FORCE)
+message(STATUS "[[ Building... Project: " ${CMAKE_PROJECT_NAME} " v." ${AMD_TARGET_VERSION_TEXT} " / " ${AMD_TARGET_VERSION} " {Build: " ${AMD_PROJECT_BUILD_TYPE} " | ROCm Build/Package Env: " ${AMD_APP_ROCM_BUILD_PACKAGE} "} ]] ...")
+message(STATUS "  >> Project will be packaged with: " '${AMD_PROJECT_VERSION_FULL}' " timestamp ...")
+
+#
+#   Note:   It should be put at the top or before any targets are defined/created.
+#           This is set in rocm_clang_toolchain.cmake, and it is used check if the build process should be skipped.
+#           We check it here, but the CI script checks for the flag file to skip the build process.
+if(SKIP_BUILD_PROCESS)
+    message(WARNING ">> Due to toolchain/OS policy, skipping build process ...")
+    return()
 endif()
 
-# RPM package specific variables
-set(CPACK_RPM_PACKAGE_REQUIRES "hsa-rocr")
-if(DEFINED CPACK_PACKAGING_INSTALL_PREFIX)
-  set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION "${CPACK_PACKAGING_INSTALL_PREFIX} ${CPACK_PACKAGING_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}")
+#
+add_custom_target(${AMD_TARGET_NAME}_all ALL)
+setup_default_build_options()
+check_builtin_plugin_set()
+check_os_build_definitions()
+add_build_definitions()
+
+#
+# Packaging and Install
+setup_packaging_options()
+setup_uninstall_target()
+add_bundled_libraries()
+
+#
+add_subdirectory(deps/work_bench)
+add_subdirectory(main)
+
+
+# Build additional components
+if(AMD_APP_BUILD_PLUGINS)
+    add_plugin_directories()
 endif()
-if(DEFINED ENV{CPACK_RPM_PACKAGE_RELEASE})
-  set(CPACK_RPM_PACKAGE_RELEASE $ENV{CPACK_RPM_PACKAGE_RELEASE})
-else()
-  set(CPACK_RPM_PACKAGE_RELEASE "local")
+
+if(AMD_APP_BUILD_DOCS)
+    # add_subdirectory(docs)
 endif()
 
-# Set rpm distro
-if(CPACK_RPM_PACKAGE_RELEASE)
-  set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
+if(AMD_APP_BUILD_EXAMPLES)
+    # add_subdirectory(examples)
 endif()
 
-# Prepare final version for the CAPACK use
-set(CPACK_PACKAGE_VERSION "${CPACK_PACKAGE_VERSION_MAJOR}.${CPACK_PACKAGE_VERSION_MINOR}.${CPACK_PACKAGE_VERSION_PATCH}.${ROCM_VERSION_FOR_PACKAGE}")
+# Build unit tests
+if(AMD_APP_BUILD_TESTS)
+    set(AMD_TEST_TARGET_NAME "rbt_unit_tests")
+    set(AMD_TEST_LINK_LIBRARIES "${AMD_TARGET_LIBNAME}")
+    if (NOT TARGET "${AMD_TEST_TARGET_NAME}")
+        enable_testing()
+        add_subdirectory(tests)
+    endif()
+endif()
 
-# Set the names now using CPACK utility
-set(CPACK_DEBIAN_FILE_NAME "DEB-DEFAULT")
-set(CPACK_RPM_FILE_NAME "RPM-DEFAULT")
+#
+# Additional resources for packaging/install
+if(AMD_APP_SETUP_SDK)
+    setup_sdk_options()
+endif()
 
-include(CPack)
+#
+# Adjust IDE support targets
+adjust_ide_support_targets()
+
+#
+# Package the build, standalone builds only
+if(AMD_APP_STANDALONE_BUILD_PACKAGE AND AMD_APP_ENGINEERING_BUILD_PACKAGE)
+    message(FATAL_ERROR "Building 'standalone' and 'engineering' packages simultaneously is not allowed!")
+endif()
+
+#
+# Setup the package environment for custom install
+setup_distribution_package()
+
+#
+# Setup post build steps for install/packaging
+set(AMD_PROJECT_BASE_CMAKE_DIRECTORY "${AMD_APP_CMAKE_DIRECTORY}")
+set(AMD_PROJECT_BASE_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set(AMD_PROJECT_BUILD_DIRECTORY "${CMAKE_BINARY_DIR}")
+configure_file("${AMD_APP_CMAKE_MODULES_DIRECTORY}/post_build_utils.cmake.in"
+               "${CMAKE_BINARY_DIR}/post_build_utils.cmake" @ONLY)
+# Setup post build steps for RPATH related checks
+configure_file("${AMD_APP_CMAKE_MODULES_DIRECTORY}/post_build_rpath_utils.cmake.in"
+                "${CMAKE_BINARY_DIR}/post_build_rpath_utils.cmake" @ONLY)
+
+#
+##
+if(AMD_APP_STANDALONE_BUILD_PACKAGE OR AMD_APP_ENGINEERING_BUILD_PACKAGE)
+    # Post build utils
+    install(SCRIPT ${AMD_PROJECT_BUILD_DIRECTORY}/post_build_utils.cmake)
+
+    #
+    ## This is the bridge between the build stage and the packaging stage
+    set(AMD_TARGET_INSTALL_STAGING_AREA_BASE "${CMAKE_BINARY_DIR}/${AMD_TARGET_NAME}_staging")
+    if(AMD_APP_STANDALONE_BUILD_PACKAGE)
+        set(AMD_ROCM_STAGING_INSTALL_PATH "/usr/local")
+        set(AMD_STANDALONE_STAGING_INSTALL_LIBDIR "lib")
+        set(AMD_STANDALONE_STAGING_INSTALL_PLUGINSDIR "plugins")
+        set(AMD_STANDALONE_STAGING_INSTALL_INCLUDEDIR "include")
+        set(AMD_STANDALONE_STAGING_INSTALL_BINDIR "bin")
+        set(AMD_STANDALONE_STAGING_INSTALL_DOCDIR "share/doc")
+        set(AMD_STANDALONE_STAGING_INSTALL_SCRIPTDIR "bin/scripts")
+        set(AMD_STANDALONE_STAGING_INSTALL_CONFIGDIR "etc/${AMD_TARGET_NAME}")
+        set(AMD_STANDALONE_STAGING_INSTALL_EXPORTDIR "lib/cmake/${AMD_TARGET_NAME}")
+        set(AMD_STANDALONE_STAGING_INSTALL_SYMLINKDIR "bin")
+
+        ##  This installs $prefix/lib and $prefix/lib/plugins ($prefix/lib/<your_package_name>/plugins)
+        ##  Note: The ending '/' in the is important ${DIRECTORY} is important.
+        set(AMD_TARGET_INSTALL_PATH "${AMD_ROCM_STAGING_INSTALL_PATH}/${AMD_STANDALONE_STAGING_INSTALL_LIBDIR}")
+        install(DIRECTORY "${AMD_TARGET_INSTALL_STAGING_AREA_BASE}/${AMD_TARGET_INSTALL_PATH}/"
+                DESTINATION "${AMD_TARGET_INSTALL_PATH}"
+                USE_SOURCE_PERMISSIONS
+        )
+
+        ##  This installs $prefix/bin
+        set(AMD_TARGET_INSTALL_PATH "${AMD_ROCM_STAGING_INSTALL_PATH}/${AMD_STANDALONE_STAGING_INSTALL_BINDIR}")
+        install(DIRECTORY "${AMD_TARGET_INSTALL_STAGING_AREA_BASE}/${AMD_TARGET_INSTALL_PATH}/"
+                DESTINATION "${AMD_TARGET_INSTALL_PATH}"
+                USE_SOURCE_PERMISSIONS
+        )
+
+        ## This install documentation
+        set(AMD_TARGET_INSTALL_PATH
+		"${AMD_ROCM_STAGING_INSTALL_PATH}/${AMD_STANDALONE_STAGING_INSTALL_DOCDIR}/${CPACK_PACKAGE_NAME}")
+        set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.md")
+        install(FILES ${CPACK_RESOURCE_FILE_LICENSE} DESTINATION ${AMD_TARGET_INSTALL_PATH})
+
+        include(CPack)
+    endif()
+endif()
+
+#
+# ROCm build/package specific settings
+if(AMD_APP_ROCM_BUILD_PACKAGE AND (NOT AMD_APP_STANDALONE_BUILD_PACKAGE) AND (NOT AMD_APP_ENGINEERING_BUILD_PACKAGE))
+    # Post build utils
+    install(SCRIPT ${AMD_PROJECT_BUILD_DIRECTORY}/post_build_utils.cmake)
+
+    #
+    ## This is the bridge between the build stage and the packaging stage
+    ## Preserve the proper ROCm version path: "/opt/rocm-${rocm_version}"
+    get_rocm_install_path(ROCM_PATH)
+    set(AMD_TARGET_INSTALL_STAGING_AREA_BASE "${CMAKE_INSTALL_PREFIX}/${AMD_TARGET_NAME}/_staging")
+    set(AMD_ROCM_STAGING_INSTALL_PATH "${ROCM_PATH}")
+    set(AMD_ROCM_STAGING_INSTALL_LIBDIR "lib")
+    set(AMD_ROCM_STAGING_INSTALL_PLUGINSDIR "plugins")
+    set(AMD_ROCM_STAGING_INSTALL_INCLUDEDIR "include")
+    set(AMD_ROCM_STAGING_INSTALL_BINDIR "bin")
+    set(AMD_ROCM_STAGING_INSTALL_DOCDIR "share/doc")
+    set(AMD_ROCM_STAGING_INSTALL_SCRIPTDIR "bin/scripts")
+    set(AMD_ROCM_STAGING_INSTALL_CONFIGDIR "etc/${AMD_TARGET_NAME}")
+    set(AMD_ROCM_STAGING_INSTALL_EXPORTDIR "lib/cmake/${AMD_TARGET_NAME}")
+    set(AMD_ROCM_STAGING_INSTALL_SYMLINKDIR "bin")
+
+    ##
+    ##  Note:  If for some reason the 'RPATH' rules are not set properly for a shared library or executable,
+    ##         changed due to changes in the build process, or an externally built project, such as other
+    ##         dependencies, we can try to still apply 'RPATH' rules for the ROCm build binaries.
+    ##         In this case, for ROCm we look at the custom staging area, and check all the binary files,
+    ##         (executables, and shared libraries), and only if/when needed, patch the 'RPATH' by applying
+    ##         our defined rules/policies.
+    ##
+    if(AMD_APP_ROCM_BUILD_TRY_RPATH)
+        # Setup post build steps for RPATH related checks
+        ##configure_file("${AMD_APP_CMAKE_MODULES_DIRECTORY}/post_build_rpath_utils.cmake.in"
+        ##               "${CMAKE_BINARY_DIR}/post_build_rpath_utils.cmake" @ONLY)
+
+        ## Post RPATH utils
+        install(SCRIPT ${AMD_PROJECT_BUILD_DIRECTORY}/post_build_rpath_utils.cmake)
+        ##install(SCRIPT "
+        ##            include(\"${AMD_APP_CMAKE_DIRECTORY}/build_utils.cmake\")
+        ##            message(STATUS \">> Applying RPATH rules for ROCm build binaries ...\")
+        ##            binary_classify_in_target_directory(
+        ##                TRY_RPATH_SET
+        ##                KEEP_ACCEPTABLE_RPATH
+        ##                DIRECTORY_PATH \"${AMD_TARGET_INSTALL_STAGING_AREA_BASE}\"
+        ##                EXECUTABLES_LIST executable_list
+        ##                SHARED_LIBRARIES_LIST shared_libraries_list
+        ##                STATIC_LIBRARIES_LIST static_libraries_list
+        ##            )"
+        ##)
+    endif()
+
+    message(STATUS "[[ Packing up... Project: " ${AMD_PROJECT_NAME} "   v." ${AMD_TARGET_VERSION_TEXT} " / " ${AMD_TARGET_VERSION} "  for ROCm PKG v." ${ROCM_VERSION_FOR_PACKAGE} " ]] ...")
+    ##  This installs $prefix/lib
+    ##  Note: The ending '/' in the is important ${DIRECTORY} is important.
+    set(AMD_TARGET_INSTALL_PATH "${AMD_ROCM_STAGING_INSTALL_PATH}/${AMD_ROCM_STAGING_INSTALL_LIBDIR}")
+    install(DIRECTORY "${AMD_TARGET_INSTALL_STAGING_AREA_BASE}/${AMD_TARGET_INSTALL_PATH}/"
+            DESTINATION "${AMD_TARGET_INSTALL_PATH}"
+            USE_SOURCE_PERMISSIONS
+    )
+
+    ##  This installs $prefix/lib/plugins
+    ##  Note: Due to the options for directories, and the fact '/usr/local/lib/' or '/opt/rocm/lib/' can
+    ##        tend to get lots of subdirs and lots of libraries, we try to keep the plugin directory
+    ##        separate from the rest of the libraries. This is a good practice for plugins.
+    set(AMD_TARGET_INSTALL_PATH "${AMD_ROCM_STAGING_INSTALL_PATH}/${AMD_ROCM_STAGING_INSTALL_LIBDIR}/${AMD_TARGET_NAME}/${AMD_ROCM_STAGING_INSTALL_PLUGINSDIR}")
+    install(DIRECTORY "${AMD_TARGET_INSTALL_STAGING_AREA_BASE}/${AMD_TARGET_INSTALL_PATH}/"
+            DESTINATION "${AMD_TARGET_INSTALL_PATH}"
+            USE_SOURCE_PERMISSIONS
+    )
+
+    ##  This installs /bin
+    set(AMD_TARGET_INSTALL_PATH "${AMD_ROCM_STAGING_INSTALL_PATH}/${AMD_ROCM_STAGING_INSTALL_BINDIR}")
+    install(DIRECTORY "${AMD_TARGET_INSTALL_STAGING_AREA_BASE}/${AMD_TARGET_INSTALL_PATH}/"
+            DESTINATION "${AMD_TARGET_INSTALL_PATH}"
+            USE_SOURCE_PERMISSIONS
+    )
+
+    ## This install documentation
+    set(AMD_TARGET_INSTALL_PATH "${AMD_ROCM_STAGING_INSTALL_PATH}/${AMD_ROCM_STAGING_INSTALL_DOCDIR}/${CPACK_PACKAGE_NAME}")
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.md")
+    install(FILES ${CPACK_RESOURCE_FILE_LICENSE} DESTINATION ${AMD_TARGET_INSTALL_PATH})
+
+    ## Generate installer/source packages
+    include(CPack)
+endif()
+
+## End of CMakeLists.txt
